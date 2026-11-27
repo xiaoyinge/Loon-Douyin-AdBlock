@@ -1,0 +1,65 @@
+#!name = 抖音去广告（含极速版）
+#!desc = 去除抖音/抖音极速版的开屏广告、信息流广告推荐视频、合集与短剧下滑强制观看广告。拦截穿山甲/巨量广告SDK，过滤信息流广告条目，对广告接口返回空数据。
+#!author = xiaoyin
+#!icon = https://raw.githubusercontent.com/k6nfmm7dbr-commits/douyin-lite/main/icon.png
+#!tag = 去广告,抖音,极速版,短剧,合集
+#!loon_version = 3.2.4(787)
+# ------------------------------------------------------------
+# 说明：
+# 1. [Rule] 段拦截广告SDK/投放平台/埋点域名，无需 MitM 也生效，先砍广告素材与追踪。
+# 2. [Rewrite] 段对抖音信息流/合集/短剧接口做响应体过滤，剔除 aweme_list 里的广告条目
+#    （判定字段：is_ads / raw_ad_data / ad_candidates / ad_aweme_source /
+#    commerce_top_labels / simple_promotions）。此段需要 MitM。
+# 3. [Map Local] 段对广告下发接口 /api/ad/ 直接返回 {}，App 视为本次无广告，
+#    不再下载/解码整条广告视频。此段需要 MitM。
+# 4. 抖音信息流广告素材与正常视频共用同一 CDN，无法按域名区分，只能靠接口响应过滤。
+# 5. 若抖音启用证书固定导致 MitM 后打不开，可只保留 [Rule] 段（域名拦截仍能拿到大部分收益）。
+# ------------------------------------------------------------
+
+[Rule]
+
+# ── 穿山甲 / Pangle 广告 SDK ──
+DOMAIN-SUFFIX,pangle.cn,REJECT
+DOMAIN-SUFFIX,pangle.io,REJECT
+DOMAIN-KEYWORD,pangolin,REJECT
+DOMAIN-KEYWORD,pglstatp-toutiao,REJECT
+
+# ── 巨量引擎（字节广告投放平台）──
+DOMAIN-SUFFIX,oceanengine.com,REJECT
+DOMAIN-SUFFIX,oceanengine.cn,REJECT
+
+# ── 广告投放 / 购物广告 / 试玩广告 ──
+DOMAIN-SUFFIX,ad.toutiao.com,REJECT
+DOMAIN-SUFFIX,adshare.toutiao.com,REJECT
+DOMAIN-SUFFIX,shoppingads.cn,REJECT
+DOMAIN-KEYWORD,panplayable-toutiao,REJECT
+DOMAIN-REGEX,^.*ads.*-normal\.zijieapi\.com$,REJECT
+
+# ── 埋点 / 日志上报（对去广告帮助很小，介意可注释掉）──
+DOMAIN,extlog.snssdk.com,REJECT
+DOMAIN,mcs.snssdk.com,REJECT
+DOMAIN,sdfp.snssdk.com,REJECT
+DOMAIN-SUFFIX,bds.snssdk.com,REJECT
+DOMAIN-SUFFIX,ctobsnssdk.com,REJECT
+DOMAIN-SUFFIX,volceapplog.com,REJECT
+
+[Rewrite]
+
+# ── 信息流 / 合集 / 短剧广告条目过滤 ──
+# 匹配抖音主 API 域下的 aweme 接口（信息流、推荐、关注、附近、搜索、详情、合集、短剧系列等）。
+# 脚本仅在响应含 aweme_list 数组时剔除广告条目，无广告时原样放行，不影响正常视频。
+^https?://(aweme\.snssdk\.com|[\w-]+\.amemv\.com)/aweme/ script-response-body javascript=const r=$response.body;if(!r){$done({body:r});return;}let d;try{d=JSON.parse(r);}catch(e){$done({body:r});return;}if(!d||typeof d!=='object'){$done({body:r});return;}const isAd=x=>{if(!x||typeof x!=='object')return false;if(x.is_ads===true)return true;if(x.raw_ad_data)return true;if(x.ad_candidates)return true;if(x.ad_aweme_source)return true;if(Array.isArray(x.commerce_top_labels)&&x.commerce_top_labels.length>0)return true;if(Array.isArray(x.simple_promotions)&&x.simple_promotions.length>0)return true;return false};let n=0;const flt=a=>{if(!Array.isArray(a))return;const k=a.filter(x=>!isAd(x));n+=a.length-k.length;if(k.length!==a.length){a.length=0;for(const x of k)a.push(x);}};flt(d.aweme_list);if(d.data&&typeof d.data==='object'){flt(d.data.aweme_list);flt(d.data.feed);}if(n>0){$done({status:'HTTP/1.1 200 OK',body:JSON.stringify(d)});return;}$done({body:r});
+
+[Map Local]
+
+# ── 广告下发接口 → 返回空 JSON ──
+# 抖音拉广告走 /api/ad/，返回 {} 后 App 拿到「这次没有广告」，
+# 整条广告视频不会下载、不会解码。用合法空响应而非 REJECT，避免 App 当作网络错误重试。
+^https://(aweme\.snssdk\.com|[\w-]+\.amemv\.com)/api/ad/ data-type=text data="{}" status-code=200 header="Content-Type:application/json"
+^https://zlink\.ugsdk\.cn/ad/ data-type=text data="{}" status-code=200 header="Content-Type:application/json"
+
+[MITM]
+
+# 只解密承载广告与信息流接口的域，不碰视频 CDN、直播、支付相关域。
+# 抖音/抖音极速版主 API：*.amemv.com、aweme.snssdk.com；短剧/广告投放：zlink.ugsdk.cn。
+hostname = %APPEND% *.amemv.com, aweme.snssdk.com, zlink.ugsdk.cn
