@@ -14,10 +14,18 @@
 | 层 | 段 | 作用 | 是否需要 MitM |
 |---|---|---|---|
 | 域名拦截 | `[Rule]` | 拦截穿山甲 / 巨量广告 SDK、投放平台、埋点域名 | 否 |
-| 响应体过滤 | `[Rewrite]` | 过滤信息流 / 合集 / 短剧接口返回的 `aweme_list`，剔除广告条目 | 是 |
-| 广告接口 | `[Map Local]` | 对 `/api/ad/` 广告下发接口直接返回 `{}`，App 视为本次无广告 | 是 |
+| 响应体过滤 | `[Rewrite]` | 递归清扫接口响应，剔除任意数组容器中的广告条目 | 是 |
+| 广告接口 | `[Map Local]` | 对 `/api/ad/`、`/aweme/v1/ad/`、`/series/ad/` 广告下发接口返回 `{}` | 是 |
 
-信息流接口过滤依据的广告判别字段：`is_ads`、`raw_ad_data`、`ad_candidates`、`ad_aweme_source`、`commerce_top_labels`、`simple_promotions`。被剔除的条目不会下发，从而不下载、不解码整条广告视频。
+响应体过滤不绑定固定键名：脚本递归遍历整个 JSON（最多 10 层），对**任何数组**里的广告对象做剔除，因此信息流 `aweme_list`、短剧 / 合集切集用的 `series_aweme_list` / `episode_list` / `mix_aweme_list` 等容器都能覆盖。判定依据：
+
+- 标记字段：`is_ads`、`is_ad`、`has_ad`、`is_advertisement`（兼容 `true` 与 `1` 两种下发形式）
+- 载荷字段：`ad_info`、`raw_ad_data`、`ad_candidates`、`ad_aweme_source`、`ad_data`、`ad_extra`（非空才判定）
+- 推广字段：`commerce_top_labels`、`simple_promotions`、`promotions`（非空数组）
+- 通用兜底：键名含 `ad` / `ads` 片段（如 `is_insert_ad`、`ad_type`）且值非空
+- 包装体：`{aweme: {...}}`、`{item: {...}}` 这样的卡片包装，会递归检查内层对象
+
+被剔除的条目不会下发，从而不下载、不解码整条广告视频。无广告时响应原样放行，不改动其他字段。
 
 ## 导入方式
 
@@ -54,7 +62,12 @@ https://raw.githubusercontent.com/xiaoyinge/Loon-Douyin-AdBlock/main/抖音去�
 
 ## 更新与适配
 
-抖音版本更新后广告字段可能变化。若广告仍出现，可在 Loon 的 MitM 日志中查看信息流接口响应，对照本文「判别字段」补充新的广告标记字段即可。
+抖音版本更新后广告字段可能变化，或广告出现在插件未匹配的接口上。若广告仍出现，按下面顺序查：
+
+1. Loon **工具 → MitM → 日志**，找到切集时播放广告前后请求的接口 URL 与响应体。
+2. 若响应体不是 JSON、或接口路径不在 `[Rewrite]` 匹配范围（`aweme` / `api` / `series` / `episode` / `mix` / `collection` / `feed` / `ad`），在 `[Rewrite]` 正则里补上路径；若域名不在 MitM 列表，追加到 `[MITM]`（只加承载该接口的单个域，不要扩大到 `*.snssdk.com` 这种通配）。
+3. 若响应是 JSON 但广告条目没被剔除，说明它是新字段：在脚本 `isAd()` 的标记列表里补键名，或在 `[Map Local]` 增加对应广告下发接口。通用兜底已经覆盖 `ad` / `ads` 键名片段，通常不需要改代码。
+4. 若广告来自服务端拼在单条 `aweme` 对象里（而不是数组条目），列表过滤无效，需要在 `[Map Local]` 把该下发接口按路径置空并验证 App 降级行为。
 
 ## 许可
 
