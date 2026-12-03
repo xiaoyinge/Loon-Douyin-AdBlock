@@ -29,6 +29,9 @@ README.md           # 原理、导入方式、MitM 步骤、适配指引
 - `[Map Local]` 用合法空 JSON `{}` + 200，**不要改成 REJECT**：REJECT 会让 App 当网络错误反复重试，反而拉更多请求。
 - `[MITM]` 只加承载广告/信息流接口的域（`*.amemv.com`、`aweme.snssdk.com`、`zlink.ugsdk.cn`）。视频 CDN、直播、支付域一律不加；也不要扩大到 `*.snssdk.com` / `*.douyin.com`，会把登录等无关域一起解密，收益低风险高。
 - 广告判别字段与 README「工作原理」里的判定列表必须同步（`is_ads` / `is_ad` / `ad_info` / `raw_ad_data` / `ad_candidates` / `ad_aweme_source` / `ad_data` / `ad_extra` / `commerce_top_labels` / `simple_promotions` / `promotions`）。
+- 广告 API 的真实域名带 region 后缀：ttnet 配置把 `ad.zijieapi.com` / `ads5-normal.zijieapi.com` 改写成 `ads5-normal-lf.zijieapi.com`（lf/hl/lq/hj/jj/zjg）。规则必须用 `^ads\d+-normal(-[a-z0-9]+)?\.zijieapi\.com$` 这种形态，不要写死单个 region，也不要再用匹配不到后缀的旧正则。
+- 抖音用 ttnet + QUIC（配置里 `ttnet_quic_enabled=1`），`api5-normal*` / `ads5-normal-*` 走 UDP。Rewrite 和 MitM 只能看 TCP/TLS，抓包也抓不到 QUIC；排查优先用插件内置的 `[DYXJ]` 日志（脚本开头 `DBG`），不要依赖「抓包」，抓包模式还会让 App 提示无网络。
+- `DBG` 诊断日志是临时手段：字段适配完成后改回 `false`，不要长期在正常使用路径上刷日志。
 - `#!loon_version` 是插件声明的最低 Loon 版本，降级前先确认用到的段/语法在该版本存在。
 
 ## 改完怎么验

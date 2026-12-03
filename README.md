@@ -13,7 +13,7 @@
 
 | 层 | 段 | 作用 | 是否需要 MitM |
 |---|---|---|---|
-| 域名拦截 | `[Rule]` | 拦截穿山甲 / 巨量广告 SDK、投放平台、埋点域名 | 否 |
+| 域名拦截 | `[Rule]` | 拦截穿山甲 / 巨量广告 SDK、投放平台、广告 API 集群、素材 CDN、埋点域名 | 否 |
 | 响应体过滤 | `[Rewrite]` | 递归清扫接口响应，剔除任意数组容器中的广告条目 | 是 |
 | 广告接口 | `[Map Local]` | 对 `/api/ad/`、`/aweme/v1/ad/`、`/series/ad/` 广告下发接口返回 `{}` | 是 |
 
@@ -60,13 +60,26 @@ https://raw.githubusercontent.com/xiaoyinge/Loon-Douyin-AdBlock/main/抖音去�
 - `抖音去广告.plugin` — Loon 插件主体。
 - `README.md` — 本说明。
 
+## 抓包与诊断
+
+抖音 / 极速版用 ttnet 网络栈，下发的网络配置里 `ttnet_quic_enabled=1`，`api5-normal*`、`ads5-normal-*` 等接口域默认走 QUIC（UDP）。Loon 的 MitM / Rewrite 和「抓包」只能看到 TCP/TLS，拿不到 QUIC 流量；开启抓包后还会和 App 自带的 HTTPDNS、QUIC 抢连接，表现就是抖音提示无网络。所以抓包不是可靠的排查手段。
+
+插件内置诊断日志，不依赖抓包：`[Rewrite]` 脚本开头的 `DBG` 默认是 `true`。
+
+- 命中广告条目：`[DYXJ] drop <n> ad item(s) @ <url> keys=<首条字段名>`
+- 短剧 / 合集 / mix 接口未命中：`[DYXJ] keys <url> :: [条目数]{首条字段名}`
+
+复现步骤：Loon → 日志，过滤 `DYXJ`；进短剧连切几集；把这几行复制出来。日志会直接给出接口路径、响应结构、广告条目字段。定位清楚后把 `DBG` 改成 `false` 静音。
+
+另外，ttnet 配置里 `ad.zijieapi.com` / `ads5-normal.zijieapi.com` 会被 IDC 改写为 `ads5-normal-lf.zijieapi.com` 这类带 region 后缀的真实域名（lf/hl/lq/hj/jj/zjg），插件已用 `^ads\d+-normal(-[a-z0-9]+)?\.zijieapi\.com$` 拦截；广告素材域 `p3-ad.byteimg.com` / `p3-ad-sign.byteimg.com` / `p6-ad.byteimg.com` 用 `^p\d+-ad(-sign)?\.byteimg\.com$` 一并拦。
+
 ## 更新与适配
 
 抖音版本更新后广告字段可能变化，或广告出现在插件未匹配的接口上。若广告仍出现，按下面顺序查：
 
-1. Loon **工具 → MitM → 日志**，找到切集时播放广告前后请求的接口 URL 与响应体。
-2. 若响应体不是 JSON、或接口路径不在 `[Rewrite]` 匹配范围（`aweme` / `api` / `series` / `episode` / `mix` / `collection` / `feed` / `ad`），在 `[Rewrite]` 正则里补上路径；若域名不在 MitM 列表，追加到 `[MITM]`（只加承载该接口的单个域，不要扩大到 `*.snssdk.com` 这种通配）。
-3. 若响应是 JSON 但广告条目没被剔除，说明它是新字段：在脚本 `isAd()` 的标记列表里补键名，或在 `[Map Local]` 增加对应广告下发接口。通用兜底已经覆盖 `ad` / `ads` 键名片段，通常不需要改代码。
+1. 不抓包：用上面的 `[DYXJ]` 日志。切集时没有 `drop` 行但有 `keys` 行，说明字段没识别出来，按 `keys` 里的字段名补 `isAd()`；连 `keys` 行都没有，说明该接口不在 `[Rewrite]` 匹配范围或走了 QUIC。
+2. 若接口路径不在 `[Rewrite]` 匹配范围（`aweme` / `api` / `series` / `episode` / `mix` / `collection` / `feed` / `ad`），补路径；若域名不在 MitM 列表，追加到 `[MITM]`（只加承载该接口的单个域，不要扩大到 `*.snssdk.com` 这种通配）。
+3. 若接口走 QUIC，Rewrite 和 MitM 都看不到：优先用 `[Rule]` 按域名拦广告 API（`ads*` / `ad.zijieapi.com`），或查 Loon 是否有阻断 QUIC / HTTP3 的开关，强制 App 回落到 TCP。
 4. 若广告来自服务端拼在单条 `aweme` 对象里（而不是数组条目），列表过滤无效，需要在 `[Map Local]` 把该下发接口按路径置空并验证 App 降级行为。
 
 ## 许可
